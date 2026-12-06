@@ -8,6 +8,7 @@
 # Passo 2  : Análise Exploratória e Pré-processamento
 # Passo 3  : Experimento de Referência (Linha de Base)
 # Passo 4  : Validação por Forward Chaining (Avaliação Adaptativa)
+# Passo 5  : Avaliação de Modelos
 ################################################################################
 
 # Configuração do diretório de Trabalho (opcional)
@@ -284,9 +285,10 @@ rm(treino, teste, escala)
 ################################################################################
 # 3.1 FUNÇÃO DE AVALIAÇÃO (reutilizada no Passo 4)
 
-# Calcula Acurácia e F1-Score Macro a partir das classes preditas e reais.
-# O F1 macro é a média do F1 das classes que possuem amostras no teste
-# (alguns lotes não têm todas as 6 classes, ex.: Tolueno nos Lotes 3, 4 e 5).
+# Monta a matriz de confusão (linhas = predito, colunas = real) e calcula as
+# métricas globais e por classe. As médias macro consideram somente as
+# classes com amostras no teste (alguns lotes não têm todas as 6 classes,
+# ex.: Tolueno nos Lotes 3, 4 e 5).
 avaliar = function(predicao, real) {
   # Garante a matriz 6 x 6 mesmo quando o modelo foi treinado sem alguma classe
   # (no Passo 4 o treino com os Lotes 3, 4 ou 5 isolados não possui Tolueno)
@@ -298,14 +300,35 @@ avaliar = function(predicao, real) {
   vp = diag(matriz)                    # verdadeiros positivos por classe
   fp = rowSums(matriz) - vp            # falsos positivos por classe
   fn = colSums(matriz) - vp            # falsos negativos por classe
+  n  = sum(matriz)
   
-  f1       = ifelse(2*vp + fp + fn == 0, NA, 2*vp / (2*vp + fp + fn))
-  presente = colSums(matriz) > 0
+  suporte  = colSums(matriz)           # amostras reais de cada classe
+  presente = suporte > 0
+
+  # Classe presente mas nunca predita: precisão 0 (convenção usual).
+  # Classes sem amostras no teste ficam com NA (as métricas não se aplicam).
+  precisao = ifelse(vp + fp == 0, 0, vp / (vp + fp))
+  recall   = vp / suporte
+  f1       = 2*vp / (2*vp + fp + fn)
+  precisao[!presente] = NA
+  recall[!presente]   = NA
+  f1[!presente]       = NA
+
+  # Kappa de Cohen: acurácia corrigida pela concordância esperada ao acaso
+  acuracia = sum(vp) / n
+  acaso    = sum(rowSums(matriz) * colSums(matriz)) / n^2
   
-  list(acuracia = sum(vp) / sum(matriz),
-       f1Macro  = mean(f1[presente]),
-       f1Classe = f1,
-       matriz   = matriz)
+  list(acuracia      = acuracia,
+       precisaoMacro = mean(precisao[presente]),
+       recallMacro   = mean(recall[presente]),     # = acurácia balanceada
+       f1Macro       = mean(f1[presente]),
+       kappa         = (acuracia - acaso) / (1 - acaso),
+       classes       = data.frame(Classe   = nomesClasses,
+                                  Suporte  = as.numeric(suporte),
+                                  Precisao = as.numeric(precisao),
+                                  Recall   = as.numeric(recall),
+                                  F1       = as.numeric(f1)),
+       matriz        = matriz)
 }
 
 ################################################################################
@@ -362,32 +385,41 @@ max(svm.modelo$results$Accuracy)
 
 modelos = list("LDA" = lda.modelo, "SVM RBF" = svm.modelo)
 
-resultado.baseline = data.frame()
-resultado.f1Classe = data.frame()
-matrizesConfusao   = list()
+resultado.baseline  = data.frame()
+resultado.porClasse = data.frame()
+matrizesConfusao    = list()
 
 for (nomeModelo in names(modelos)) {
   
   # Predição de todos os lotes de teste com o MESMO modelo treinado no Lote 1
   predicao = predict(modelos[[nomeModelo]], dadosTeste)
+
+  # Tempo de treinamento em segundos (no SVM inclui a validação cruzada).
+  # Como o mesmo modelo serve a todos os lotes, o valor se repete
+  tempoTreino = modelos[[nomeModelo]]$times$everything[["elapsed"]]
   
   for (lote in lotesTeste) {
     selecao = lotesDoTeste == lote
     res = avaliar(predicao[selecao], rotulosTeste[selecao])
     
     resultado.baseline = rbind(resultado.baseline,
-                               data.frame(Estrategia    = "Linha de Base",
-                                          Classificador = nomeModelo,
-                                          LoteTeste     = lote,
-                                          Acuracia      = res$acuracia,
-                                          F1Macro       = res$f1Macro))
+                               data.frame(Estrategia     = "Linha de Base",
+                                          Classificador  = nomeModelo,
+                                          LoteTeste      = lote,
+                                          Acuracia       = res$acuracia,
+                                          PrecisaoMacro  = res$precisaoMacro,
+                                          RecallMacro    = res$recallMacro,
+                                          F1Macro        = res$f1Macro,
+                                          Kappa          = res$kappa,
+                                          LotesTreino    = "1",
+                                          AmostrasTreino = sum(indicesTreinamento),
+                                          TempoTreino    = tempoTreino))
     
-    resultado.f1Classe = rbind(resultado.f1Classe,
-                               data.frame(Estrategia    = "Linha de Base",
-                                          Classificador = nomeModelo,
-                                          LoteTeste     = lote,
-                                          Classe        = names(res$f1Classe),
-                                          F1            = as.numeric(res$f1Classe)))
+    resultado.porClasse = rbind(resultado.porClasse,
+                                data.frame(Estrategia    = "Linha de Base",
+                                           Classificador = nomeModelo,
+                                           LoteTeste     = lote,
+                                           res$classes))
     
     matrizesConfusao[[paste("Linha de Base", nomeModelo, lote, sep = "|")]] = res$matriz
   }
@@ -416,10 +448,11 @@ matrizesConfusao[["Linha de Base|SVM RBF|2"]]
 matrizesConfusao[["Linha de Base|SVM RBF|10"]]
 
 # Salva os resultados para os gráficos e tabelas do relatório
-save(resultado.baseline, resultado.f1Classe, matrizesConfusao,
+save(resultado.baseline, resultado.porClasse, matrizesConfusao,
      file = "resultado.baseline")
 
-rm(escala, dadosTreinamento, dadosTeste, modelos, predicao, selecao, res)
+rm(escala, dadosTreinamento, dadosTeste, modelos, predicao, selecao, res,
+   tempoTreino)
 
 ################################################################################
 # PASSO 4: VALIDAÇÃO POR FORWARD CHAINING (AVALIAÇÃO ADAPTATIVA)               #
@@ -436,8 +469,8 @@ rm(escala, dadosTreinamento, dadosTeste, modelos, predicao, selecao, res)
 # 4.1 FUNÇÃO DE UMA ITERAÇÃO (TREINO + TESTE)
 
 # Treina LDA e SVM RBF com os lotes de treino e avalia no lote de teste.
-# Retorna as métricas, o F1 por classe, as matrizes de confusão e os
-# hiperparâmetros escolhidos para o SVM.
+# Retorna as métricas globais, as métricas por classe, as matrizes de confusão
+# e os hiperparâmetros escolhidos para o SVM.
 executarIteracao = function(estrategia, lotesTreinamento, loteTeste) {
 
   indicesTreinamento = dados$LOTE %in% lotesTreinamento
@@ -473,29 +506,35 @@ executarIteracao = function(estrategia, lotesTreinamento, loteTeste) {
   # Descrição dos lotes de treino para as tabelas (ex.: "1-5" ou "5")
   descricaoTreino = paste(unique(range(lotesTreinamento)), collapse = "-")
 
-  metricas = data.frame()
-  f1Classe = data.frame()
-  matrizes = list()
+  metricas  = data.frame()
+  porClasse = data.frame()
+  matrizes  = list()
 
   for (nomeModelo in names(modelos)) {
     predicao = predict(modelos[[nomeModelo]], escala$teste)
     res = avaliar(predicao, rotulosTeste)
+
+    # Tempo de treinamento em segundos (no SVM inclui a validação cruzada)
+    tempoTreino = modelos[[nomeModelo]]$times$everything[["elapsed"]]
 
     metricas = rbind(metricas,
                      data.frame(Estrategia     = estrategia,
                                 Classificador  = nomeModelo,
                                 LoteTeste      = loteTeste,
                                 Acuracia       = res$acuracia,
+                                PrecisaoMacro  = res$precisaoMacro,
+                                RecallMacro    = res$recallMacro,
                                 F1Macro        = res$f1Macro,
+                                Kappa          = res$kappa,
                                 LotesTreino    = descricaoTreino,
-                                AmostrasTreino = sum(indicesTreinamento)))
+                                AmostrasTreino = sum(indicesTreinamento),
+                                TempoTreino    = tempoTreino))
 
-    f1Classe = rbind(f1Classe,
-                     data.frame(Estrategia    = estrategia,
-                                Classificador = nomeModelo,
-                                LoteTeste     = loteTeste,
-                                Classe        = names(res$f1Classe),
-                                F1            = as.numeric(res$f1Classe)))
+    porClasse = rbind(porClasse,
+                      data.frame(Estrategia    = estrategia,
+                                 Classificador = nomeModelo,
+                                 LoteTeste     = loteTeste,
+                                 res$classes))
 
     matrizes[[paste(estrategia, nomeModelo, loteTeste, sep = "|")]] = res$matriz
   }
@@ -507,7 +546,7 @@ executarIteracao = function(estrategia, lotesTreinamento, loteTeste) {
                                AcuraciaCV = max(svm.modelo$results$Accuracy))
 
   list(metricas        = metricas,
-       f1Classe        = f1Classe,
+       porClasse       = porClasse,
        matrizes        = matrizes,
        hiperparametros = hiperparametros)
 }
@@ -521,9 +560,9 @@ estrategias = list(
   "Janela Deslizante" = function(k) k      # somente o Lote k
 )
 
-resultado.forward          = data.frame()
-resultado.f1Classe.forward = data.frame()
-resultado.hiperparametros  = data.frame()
+resultado.forward           = data.frame()
+resultado.porClasse.forward = data.frame()
+resultado.hiperparametros   = data.frame()
 
 # Nas últimas iterações da Janela Expandida o treino tem até ~10 mil amostras:
 # a validação cruzada do SVM pode levar alguns minutos
@@ -539,12 +578,12 @@ for (estrategia in names(estrategias)) {
 
     iteracao = executarIteracao(estrategia, lotesTreinamento, loteTeste)
 
-    resultado.forward          = rbind(resultado.forward,
-                                       iteracao$metricas)
-    resultado.f1Classe.forward = rbind(resultado.f1Classe.forward,
-                                       iteracao$f1Classe)
-    resultado.hiperparametros  = rbind(resultado.hiperparametros,
-                                       iteracao$hiperparametros)
+    resultado.forward           = rbind(resultado.forward,
+                                        iteracao$metricas)
+    resultado.porClasse.forward = rbind(resultado.porClasse.forward,
+                                        iteracao$porClasse)
+    resultado.hiperparametros   = rbind(resultado.hiperparametros,
+                                        iteracao$hiperparametros)
     matrizesConfusao[names(iteracao$matrizes)] = iteracao$matrizes
   }
 }
@@ -595,7 +634,165 @@ ggplot(comparacao, aes(LoteTeste, F1Macro, color = Estrategia)) +
 matrizesConfusao[["Janela Deslizante|SVM RBF|6"]]
 
 # Salva os resultados para os gráficos e tabelas do relatório
-save(resultado.forward, resultado.f1Classe.forward, resultado.hiperparametros,
+save(resultado.forward, resultado.porClasse.forward, resultado.hiperparametros,
      matrizesConfusao, comparacao, file = "resultado.forward")
 
 rm(estrategias, estrategia, k, lotesTreinamento, loteTeste, iteracao)
+
+################################################################################
+# PASSO 5: AVALIAÇÃO DE MODELOS                                                #
+################################################################################
+# Os dois classificadores treinados nos Passos 3 e 4 pertencem a famílias
+# distintas em todos os critérios do enunciado. Este passo documenta essas
+# famílias e consolida todas as métricas em data frames no formato longo
+# (uma linha por observação), prontos para gráficos e tabelas.
+
+################################################################################
+# 5.1 CLASSIFICADORES E SUAS FAMÍLIAS
+
+# LDA    : modela cada classe como uma Normal multivariada com covariância
+#          comum e classifica pela regra de Bayes. Fronteira linear, número
+#          fixo de parâmetros (médias, covariância e prioris) e saída em
+#          probabilidades a posteriori.
+# SVM RBF: aprende diretamente a fronteira de máxima margem em um espaço de
+#          kernel gaussiano. Fronteira não linear, complexidade que cresce com
+#          o número de vetores de suporte e saída somente com a classe.
+classificadores = data.frame(
+  Classificador   = c("LDA", "SVM RBF"),
+  Fronteira       = c("Linear", "Não linear"),
+  Abordagem       = c("Generativo", "Discriminativo"),
+  Saida           = c("Probabilística", "Não probabilística"),
+  Parametrizacao  = c("Paramétrico", "Não paramétrico"),
+  Hiperparametros = c("Nenhum", "C e sigma (validação cruzada interna)"))
+classificadores
+
+################################################################################
+# 5.2 MÉTRICAS GLOBAIS (UMA LINHA POR ESTRATÉGIA, CLASSIFICADOR E LOTE)
+
+# Acuracia       : proporção de acertos
+# PrecisaoMacro  : média da precisão das classes presentes no lote
+# RecallMacro    : média do recall das classes presentes (acurácia balanceada)
+# F1Macro        : média do F1 das classes presentes
+# Kappa          : concordância corrigida pelo acaso (0 = acaso, 1 = perfeita)
+# LotesTreino    : lotes usados no treinamento (ex.: "1-5" ou "5")
+# AmostrasTreino : número de amostras de treinamento
+# TempoTreino    : segundos para treinar o modelo (no SVM inclui a validação
+#                  cruzada; na linha de base o mesmo modelo serve a todos os
+#                  lotes, então o valor se repete)
+ordemEstrategias = c("Linha de Base", "Janela Expandida", "Janela Deslizante")
+
+# Converte estratégia e classificador em fatores (ordem fixa nas tabelas e
+# gráficos) e ordena as linhas por estratégia, classificador e lote
+organizar = function(tabela) {
+  tabela$Estrategia    = factor(tabela$Estrategia, levels = ordemEstrategias)
+  tabela$Classificador = factor(tabela$Classificador,
+                                levels = classificadores$Classificador)
+  tabela = tabela[order(tabela$Estrategia, tabela$Classificador,
+                        tabela$LoteTeste), ]
+  rownames(tabela) = NULL
+  tabela
+}
+
+metricas = organizar(rbind(resultado.baseline, resultado.forward))
+
+# Verificação: 9 lotes de teste para cada estratégia e classificador
+table(metricas$Estrategia, metricas$Classificador)
+
+metricas
+
+################################################################################
+# 5.3 MÉTRICAS POR CLASSE
+
+# Uma linha por estratégia, classificador, lote e classe.
+# Suporte = amostras da classe no lote (classes sem amostras ficam com NA)
+metricasClasse = organizar(rbind(resultado.porClasse,
+                                 resultado.porClasse.forward))
+metricasClasse$Classe = factor(metricasClasse$Classe, levels = nomesClasses)
+
+# F1 médio de cada classe, considerando somente os lotes em que ela aparece
+f1MedioClasse = aggregate(F1 ~ Estrategia + Classificador + Classe,
+                          data = metricasClasse, FUN = mean)
+ftable(round(xtabs(F1 ~ Estrategia + Classificador + Classe,
+                   data = f1MedioClasse), 3))
+
+################################################################################
+# 5.4 MATRIZES DE CONFUSÃO EM FORMATO LONGO
+
+# Uma linha por estratégia, classificador, lote, classe predita e classe real
+# (formato usado em mapas de calor). Os nomes da lista matrizesConfusao têm o
+# formato "Estrategia|Classificador|Lote".
+chaves = strsplit(names(matrizesConfusao), "|", fixed = TRUE)
+
+matrizesLongas = do.call(rbind, lapply(seq_along(matrizesConfusao), function(i) {
+  data.frame(Estrategia    = chaves[[i]][1],
+             Classificador = chaves[[i]][2],
+             LoteTeste     = as.integer(chaves[[i]][3]),
+             as.data.frame(matrizesConfusao[[i]], responseName = "Amostras"))
+}))
+matrizesLongas = organizar(matrizesLongas)
+
+# Verificação: 54 matrizes (3 estratégias x 2 classificadores x 9 lotes) com
+# 36 células cada
+nrow(matrizesLongas) == 54 * 36
+
+################################################################################
+# 5.5 RESUMO POR ESTRATÉGIA E CLASSIFICADOR
+
+# Média, desvio padrão e pior valor nos Lotes 2 a 10
+resumir = function(d) {
+  data.frame(Estrategia       = d$Estrategia[1],
+             Classificador    = d$Classificador[1],
+             AcuraciaMedia    = mean(d$Acuracia),
+             AcuraciaDP       = sd(d$Acuracia),
+             AcuraciaMin      = min(d$Acuracia),
+             F1MacroMedio     = mean(d$F1Macro),
+             F1MacroDP        = sd(d$F1Macro),
+             F1MacroMin       = min(d$F1Macro),
+             KappaMedio       = mean(d$Kappa),
+             TempoTreinoMedio = mean(d$TempoTreino))
+}
+
+resumo = do.call(rbind, lapply(split(metricas, list(metricas$Classificador,
+                                                    metricas$Estrategia)),
+                               resumir))
+rownames(resumo) = NULL
+
+# Exibição com 3 casas decimais
+cbind(resumo[, 1:2], round(resumo[, -(1:2)], 3))
+
+################################################################################
+# 5.6 COMPARAÇÃO ENTRE OS CLASSIFICADORES (SVM RBF x LDA)
+
+# Diferença de F1 macro em cada estratégia e lote (positiva: SVM RBF melhor)
+colunas = c("Estrategia", "LoteTeste", "Acuracia", "F1Macro")
+doLDA   = metricas[metricas$Classificador == "LDA", colunas]
+doSVM   = metricas[metricas$Classificador == "SVM RBF", colunas]
+
+comparacaoClassificadores = merge(doLDA, doSVM,
+                                  by = c("Estrategia", "LoteTeste"),
+                                  suffixes = c(".LDA", ".SVM"))
+comparacaoClassificadores = comparacaoClassificadores[
+  order(comparacaoClassificadores$Estrategia,
+        comparacaoClassificadores$LoteTeste), ]
+rownames(comparacaoClassificadores) = NULL
+
+diferenca = comparacaoClassificadores$F1Macro.SVM -
+            comparacaoClassificadores$F1Macro.LDA
+comparacaoClassificadores$DiferencaF1 = diferenca
+comparacaoClassificadores$Melhor = ifelse(diferenca > 0, "SVM RBF",
+                                          ifelse(diferenca < 0, "LDA", "Empate"))
+comparacaoClassificadores
+
+# Número de lotes em que cada classificador teve o maior F1 macro
+table(comparacaoClassificadores$Estrategia, comparacaoClassificadores$Melhor)
+
+################################################################################
+# 5.7 ARMAZENAMENTO
+
+# Todos os data frames do Passo 5 em um único arquivo, para os gráficos e
+# tabelas do relatório (carregar com load("resultado.metricas"))
+save(classificadores, metricas, metricasClasse, f1MedioClasse, matrizesLongas,
+     resumo, comparacaoClassificadores, resultado.hiperparametros,
+     file = "resultado.metricas")
+
+rm(chaves, colunas, doLDA, doSVM, diferenca)
