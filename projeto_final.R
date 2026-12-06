@@ -7,6 +7,7 @@
 # Passo 1  : Carga e Estruturação dos Lotes
 # Passo 2  : Análise Exploratória e Pré-processamento
 # Passo 3  : Experimento de Referência (Linha de Base)
+# Passo 4  : Validação por Forward Chaining (Avaliação Adaptativa)
 ################################################################################
 
 # Configuração do diretório de Trabalho (opcional)
@@ -287,6 +288,11 @@ rm(treino, teste, escala)
 # O F1 macro é a média do F1 das classes que possuem amostras no teste
 # (alguns lotes não têm todas as 6 classes, ex.: Tolueno nos Lotes 3, 4 e 5).
 avaliar = function(predicao, real) {
+  # Garante a matriz 6 x 6 mesmo quando o modelo foi treinado sem alguma classe
+  # (no Passo 4 o treino com os Lotes 3, 4 ou 5 isolados não possui Tolueno)
+  predicao = factor(predicao, levels = nomesClasses)
+  real     = factor(real, levels = nomesClasses)
+
   matriz = table(Predito = predicao, Real = real)
   
   vp = diag(matriz)                    # verdadeiros positivos por classe
@@ -414,3 +420,182 @@ save(resultado.baseline, resultado.f1Classe, matrizesConfusao,
      file = "resultado.baseline")
 
 rm(escala, dadosTreinamento, dadosTeste, modelos, predicao, selecao, res)
+
+################################################################################
+# PASSO 4: VALIDAÇÃO POR FORWARD CHAINING (AVALIAÇÃO ADAPTATIVA)               #
+################################################################################
+# Em cada iteração k (k = 1, ..., 9) um modelo NOVO é treinado e testado no
+# Lote k+1, que nunca participa do treinamento (nem da escala, nem da
+# validação cruzada interna do SVM).
+#   Estratégia A - Janela Expandida : treina com os Lotes 1, 2, ..., k
+#   Estratégia B - Janela Deslizante: treina somente com o Lote k
+# Classificadores e configuração iguais aos do Passo 3, para que a única
+# diferença em relação à linha de base sejam os dados de treinamento.
+
+################################################################################
+# 4.1 FUNÇÃO DE UMA ITERAÇÃO (TREINO + TESTE)
+
+# Treina LDA e SVM RBF com os lotes de treino e avalia no lote de teste.
+# Retorna as métricas, o F1 por classe, as matrizes de confusão e os
+# hiperparâmetros escolhidos para o SVM.
+executarIteracao = function(estrategia, lotesTreinamento, loteTeste) {
+
+  indicesTreinamento = dados$LOTE %in% lotesTreinamento
+  indicesTeste       = dados$LOTE == loteTeste
+
+  # Classes sem amostras no treino (ex.: Tolueno nos Lotes 3, 4 e 5) são
+  # retiradas dos níveis do fator, pois o caret não treina com classes vazias.
+  # O modelo não consegue prever essas classes, o que é penalizado no F1 do
+  # teste quando elas aparecem no lote seguinte.
+  rotulosTreinamento = droplevels(dados$CLASS[indicesTreinamento])
+  rotulosTeste       = dados$CLASS[indicesTeste]
+
+  # Escore-Z estimado SOMENTE com os lotes de treino desta iteração
+  escala = ajustarEscala(dados[indicesTreinamento, nomesAtributos],
+                         dados[indicesTeste, nomesAtributos])
+
+  # Mesma configuração do Passo 3 (paramsLDA e paramsSVM definidos em 3.3)
+  set.seed(1)
+  lda.modelo = train(escala$treinamento,
+                     rotulosTreinamento,
+                     trControl = paramsLDA,
+                     method = "lda")
+
+  set.seed(1)
+  svm.modelo = train(escala$treinamento,
+                     rotulosTreinamento,
+                     trControl = paramsSVM,
+                     tuneLength = 8,
+                     method = "svmRadial")
+
+  modelos = list("LDA" = lda.modelo, "SVM RBF" = svm.modelo)
+
+  # Descrição dos lotes de treino para as tabelas (ex.: "1-5" ou "5")
+  descricaoTreino = paste(unique(range(lotesTreinamento)), collapse = "-")
+
+  metricas = data.frame()
+  f1Classe = data.frame()
+  matrizes = list()
+
+  for (nomeModelo in names(modelos)) {
+    predicao = predict(modelos[[nomeModelo]], escala$teste)
+    res = avaliar(predicao, rotulosTeste)
+
+    metricas = rbind(metricas,
+                     data.frame(Estrategia     = estrategia,
+                                Classificador  = nomeModelo,
+                                LoteTeste      = loteTeste,
+                                Acuracia       = res$acuracia,
+                                F1Macro        = res$f1Macro,
+                                LotesTreino    = descricaoTreino,
+                                AmostrasTreino = sum(indicesTreinamento)))
+
+    f1Classe = rbind(f1Classe,
+                     data.frame(Estrategia    = estrategia,
+                                Classificador = nomeModelo,
+                                LoteTeste     = loteTeste,
+                                Classe        = names(res$f1Classe),
+                                F1            = as.numeric(res$f1Classe)))
+
+    matrizes[[paste(estrategia, nomeModelo, loteTeste, sep = "|")]] = res$matriz
+  }
+
+  hiperparametros = data.frame(Estrategia = estrategia,
+                               LoteTeste  = loteTeste,
+                               sigma      = svm.modelo$bestTune$sigma,
+                               C          = svm.modelo$bestTune$C,
+                               AcuraciaCV = max(svm.modelo$results$Accuracy))
+
+  list(metricas        = metricas,
+       f1Classe        = f1Classe,
+       matrizes        = matrizes,
+       hiperparametros = hiperparametros)
+}
+
+################################################################################
+# 4.2 EXECUÇÃO DAS ESTRATÉGIAS A E B
+
+# Lotes de treino na iteração k de cada estratégia
+estrategias = list(
+  "Janela Expandida"  = function(k) 1:k,   # Lotes 1, 2, ..., k
+  "Janela Deslizante" = function(k) k      # somente o Lote k
+)
+
+resultado.forward          = data.frame()
+resultado.f1Classe.forward = data.frame()
+resultado.hiperparametros  = data.frame()
+
+# Nas últimas iterações da Janela Expandida o treino tem até ~10 mil amostras:
+# a validação cruzada do SVM pode levar alguns minutos
+for (estrategia in names(estrategias)) {
+  for (k in 1:(numeroLotes - 1)) {
+
+    lotesTreinamento = estrategias[[estrategia]](k)
+    loteTeste        = k + 1
+
+    cat(sprintf("%s | iteração %d: treino nos Lotes %s -> teste no Lote %d\n",
+                estrategia, k, paste(lotesTreinamento, collapse = ","),
+                loteTeste))
+
+    iteracao = executarIteracao(estrategia, lotesTreinamento, loteTeste)
+
+    resultado.forward          = rbind(resultado.forward,
+                                       iteracao$metricas)
+    resultado.f1Classe.forward = rbind(resultado.f1Classe.forward,
+                                       iteracao$f1Classe)
+    resultado.hiperparametros  = rbind(resultado.hiperparametros,
+                                       iteracao$hiperparametros)
+    matrizesConfusao[names(iteracao$matrizes)] = iteracao$matrizes
+  }
+}
+
+# Resultados por iteração
+resultado.forward
+
+# Hiperparâmetros do SVM escolhidos em cada iteração
+resultado.hiperparametros
+
+################################################################################
+# 4.3 COMPARAÇÃO COM A LINHA DE BASE
+
+# Junta as três estratégias em uma única tabela (colunas da linha de base)
+comparacao = rbind(resultado.baseline,
+                   resultado.forward[, names(resultado.baseline)])
+comparacao$Estrategia = factor(comparacao$Estrategia,
+                               levels = c("Linha de Base", names(estrategias)))
+
+# Verificação: a iteração 1 das duas estratégias (treino no Lote 1, teste no
+# Lote 2) é o mesmo experimento da linha de base, logo os três valores de cada
+# classificador devem ser iguais
+comparacao[comparacao$LoteTeste == 2, ]
+
+# Média das métricas nos Lotes 2 a 10 para cada estratégia e classificador
+mediaEstrategias = aggregate(cbind(Acuracia, F1Macro) ~ Estrategia + Classificador,
+                             data = comparacao, FUN = mean)
+mediaEstrategias[, c("Acuracia", "F1Macro")] =
+  round(mediaEstrategias[, c("Acuracia", "F1Macro")], 4)
+mediaEstrategias
+
+ggplot(comparacao, aes(LoteTeste, Acuracia, color = Estrategia)) +
+  geom_line() + geom_point() +
+  facet_wrap(~ Classificador) +
+  scale_x_continuous(breaks = 2:numeroLotes) +
+  ylim(0, 1) +
+  ggtitle("Acurácia por lote: Linha de Base x Forward Chaining")
+
+ggplot(comparacao, aes(LoteTeste, F1Macro, color = Estrategia)) +
+  geom_line() + geom_point() +
+  facet_wrap(~ Classificador) +
+  scale_x_continuous(breaks = 2:numeroLotes) +
+  ylim(0, 1) +
+  ggtitle("F1-Score Macro por lote: Linha de Base x Forward Chaining")
+
+# Exemplo do efeito de uma classe ausente no treino: Janela Deslizante treinada
+# só com o Lote 5 (sem Tolueno) e testada no Lote 6 (com Tolueno)
+matrizesConfusao[["Janela Deslizante|SVM RBF|6"]]
+
+# Salva os resultados para os gráficos e tabelas do relatório
+save(resultado.forward, resultado.f1Classe.forward, resultado.hiperparametros,
+     matrizesConfusao, comparacao, file = "resultado.forward")
+
+rm(estrategias, estrategia, k, lotesTreinamento, loteTeste, iteracao)
