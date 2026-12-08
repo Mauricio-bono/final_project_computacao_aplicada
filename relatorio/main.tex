@@ -1,0 +1,774 @@
+%% ============================================================================
+%% Relatório Final -- Classificação Temporal e Mitigação de Concept Drift em
+%%                    Sensores de Gás
+%%
+%% Baseado no template "ACM Journals Primary Article Template" (acmart).
+%%
+%% ESQUELETO: os números das tabelas foram extraídos dos arquivos
+%% resultado.metricas / resultado.forward gerados pelo projeto_final.R.
+%% As figuras são geradas por relatorio/gerar_figuras.R (pasta figuras/).
+%% Os trechos em vermelho \pendente{...} devem ser ESCRITOS PELO GRUPO,
+%% com base nas referências citadas (ver Declaração de Uso de IA).
+%%
+%% Overleaf: enviar main.tex, referencias.bib e a pasta figuras/.
+%% ============================================================================
+
+\documentclass[manuscript,screen,review,language=brazilian]{acmart}
+%% Alternativa mais compacta (ajuda a caber em 8--12 páginas):
+%% \documentclass[acmsmall,screen,language=brazilian]{acmart}
+
+\AtBeginDocument{%
+  \providecommand\BibTeX{{%
+    Bib\TeX}}}
+
+%% Trabalho acadêmico: sem bloco de direitos autorais da ACM
+%% (confirmar com o professor se isso é aceito)
+\setcopyright{none}
+\settopmatter{printacmref=false}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+
+\usepackage{xcolor}
+\usepackage{multirow}
+
+%% ---------------------------------------------------------------------------
+%% Macros do esqueleto (remover \pendente antes da entrega)
+%% ---------------------------------------------------------------------------
+\newcommand{\pendente}[1]{{\color{red}\itshape [PENDENTE: #1]}}
+
+%% Inclui a figura se ela existir em figuras/; caso contrário mostra um quadro
+\newcommand{\figura}[2][\linewidth]{%
+  \IfFileExists{figuras/#2}%
+    {\includegraphics[width=#1]{figuras/#2}}%
+    {\fbox{\parbox[c][4cm][c]{0.9\linewidth}{\centering
+      Figura pendente: \texttt{figuras/#2}\\ (rodar \texttt{Rscript relatorio/gerar\_figuras.R})}}}}
+
+%% Siglas padronizadas (Seção 3) -- usar sempre estas
+\newcommand{\ACC}{\textsc{acc}}
+\newcommand{\Fmacro}{F1\textsubscript{M}}
+\newcommand{\Pmacro}{P\textsubscript{M}}
+\newcommand{\Rmacro}{R\textsubscript{M}}
+\newcommand{\LB}{LB}   % Linha de Base
+\newcommand{\JE}{JE}   % Janela Expandida
+\newcommand{\JD}{JD}   % Janela Deslizante
+
+\begin{document}
+
+\title[Concept Drift em Sensores de Gás]{Classificação Temporal e Mitigação de
+  Concept Drift em Arranjos de Sensores de Gás}
+
+%% Um \author por integrante (nome completo, sem abreviar)
+\author{\pendente{Nome Completo do Integrante 1}}
+\email{\pendente{email1}}
+\affiliation{%
+  \institution{\pendente{Universidade}}
+  \city{\pendente{Cidade}}
+  \state{\pendente{Estado}}
+  \country{Brasil}}
+
+\author{\pendente{Nome Completo do Integrante 2}}
+\email{\pendente{email2}}
+\affiliation{%
+  \institution{\pendente{Universidade}}
+  \city{\pendente{Cidade}}
+  \state{\pendente{Estado}}
+  \country{Brasil}}
+
+\renewcommand{\shortauthors}{\pendente{Sobrenome} et al.}
+
+\begin{abstract}
+  \pendente{Resumo (150--250 palavras): problema (drift dos sensores), base
+  (13.910 amostras, 10 lotes, 6 gases), método (LDA e SVM RBF; Linha de Base,
+  Janela Expandida e Janela Deslizante por forward chaining) e principais
+  números: \LB{} com \Fmacro{} médio de 0,217 (LDA) e 0,243 (SVM RBF);
+  \JE{} com 0,770 e 0,799; \JD{} com 0,644 e 0,623.}
+\end{abstract}
+
+%% Gerar em https://dl.acm.org/ccs/ccs.cfm e colar aqui
+\begin{CCSXML}
+<ccs2012>
+ <concept>
+  <concept_id>10010147.10010257.10010258.10010259.10010263</concept_id>
+  <concept_desc>Computing methodologies~Supervised learning by classification</concept_desc>
+  <concept_significance>500</concept_significance>
+ </concept>
+</ccs2012>
+\end{CCSXML}
+\ccsdesc[500]{Computing methodologies~Supervised learning by classification}
+%% CONFERIR o código CCS no gerador oficial antes de entregar
+
+\keywords{concept drift, sensores de gás, nariz eletrônico, forward chaining,
+  LDA, SVM}
+
+\maketitle
+
+%% ===========================================================================
+\section{Introdução}
+\label{sec:intro}
+%% ===========================================================================
+
+\pendente{Motivação: sistemas de detecção automática de gases (narizes
+eletrônicos) e o impacto prático do envelhecimento/envenenamento dos sensores
+de óxido metálico sobre o classificador
+\cite{vergara2012,dennler2022}.}
+
+\pendente{Contexto: definição de concept drift e por que a hipótese
+i.i.d.\ falha em dados coletados ao longo de 36 meses
+\cite{gama2014survey,lu2019drift}.}
+
+\pendente{Objetivo: propor e avaliar uma solução de aprendizado de máquina para
+classificação contínua sob degradação temporal, comparando um modelo estático
+(Linha de Base) com retreinamento por Janela Expandida e Janela Deslizante.
+Fechar com a organização do texto (Seções~\ref{sec:base}--\ref{sec:conclusao}).}
+
+%% ===========================================================================
+\section{Base de Dados}
+\label{sec:base}
+%% ===========================================================================
+
+\pendente{Origem: \emph{Gas Sensor Array Drift Dataset}, UCI Machine Learning
+Repository \cite{uci_gas_drift}, descrita por \citet{vergara2012}. Período de
+coleta, arranjo de 16 sensores (4 modelos comerciais $\times$ 4 unidades) e os
+meses que compõem cada lote -- CONFERIR na página da UCI.}
+
+A base contém 13.910 amostras distribuídas em 10 lotes cronológicos e 6 classes
+(gases), sem valores ausentes. A Tabela~\ref{tab:classes_lote} e a
+Figura~\ref{fig:classes_lote} mostram a distribuição das classes por lote.
+
+\begin{table}[t]
+  \caption{Número de amostras por classe em cada lote.}
+  \label{tab:classes_lote}
+  \small
+  \begin{tabular}{crrrrrrr}
+    \toprule
+    Lote & Etanol & Etileno & Amônia & Acetaldeído & Acetona & Tolueno & Total\\
+    \midrule
+    1  &  90 &  98 &  83 &  30 &  70 &  74 &   445\\
+    2  & 164 & 334 & 100 & 109 & 532 &   5 &  1244\\
+    3  & 365 & 490 & 216 & 240 & 275 &   0 &  1586\\
+    4  &  64 &  43 &  12 &  30 &  12 &   0 &   161\\
+    5  &  28 &  40 &  20 &  46 &  63 &   0 &   197\\
+    6  & 514 & 574 & 110 &  29 & 606 & 467 &  2300\\
+    7  & 649 & 662 & 360 & 744 & 630 & 568 &  3613\\
+    8  &  30 &  30 &  40 &  33 & 143 &  18 &   294\\
+    9  &  61 &  55 & 100 &  75 &  78 & 101 &   470\\
+    10 & 600 & 600 & 600 & 600 & 600 & 600 &  3600\\
+    \midrule
+    Total & 2565 & 2926 & 1641 & 1936 & 3009 & 1833 & 13910\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \figura{classes_por_lote.pdf}
+  \caption{Quantidade de amostras de cada classe ao longo dos lotes.}
+  \label{fig:classes_lote}
+  \Description{Gráfico de barras agrupadas com o número de amostras de cada
+    um dos seis gases nos lotes 1 a 10; o Tolueno não aparece nos lotes 3, 4 e
+    5 e o lote 10 é perfeitamente balanceado com 600 amostras por classe.}
+\end{figure}
+
+\pendente{Comentar o desbalanceamento: razão maior/menor classe por lote vai de
+1,00 (Lote 10) a 106,4 (Lote 2, apenas 5 amostras de Tolueno); Tolueno ausente
+nos Lotes 3, 4 e 5; tamanhos de lote muito diferentes (161 a 3613).}
+
+\paragraph{Atributos}
+Cada amostra possui 128 atributos numéricos contínuos: 8 características para
+cada um dos 16 sensores, nomeadas \texttt{S\{1..16\}\_\{característica\}}
+(Tabela~\ref{tab:atributos}).
+
+\begin{table}[t]
+  \caption{Atributos disponíveis (repetidos para os sensores S1 a S16).}
+  \label{tab:atributos}
+  \small
+  \begin{tabular}{llp{0.55\linewidth}}
+    \toprule
+    Nome & Tipo & Conteúdo\\
+    \midrule
+    \texttt{LOTE}      & inteiro (1--10) & lote cronológico de coleta\\
+    \texttt{CLASS}     & categórico (6)  & gás analisado (variável-alvo)\\
+    \texttt{DR}        & real & \pendente{variação de resistência em regime permanente ($\Delta R$)}\\
+    \texttt{DRnorm}    & real & \pendente{$\Delta R$ normalizado}\\
+    \texttt{EMAi0.001}, \texttt{EMAi0.01}, \texttt{EMAi0.1} & real &
+      \pendente{transformada de média móvel exponencial na fase de subida, $\alpha \in \{0{,}001;\,0{,}01;\,0{,}1\}$}\\
+    \texttt{EMAd0.001}, \texttt{EMAd0.01}, \texttt{EMAd0.1} & real &
+      \pendente{idem, na fase de descida}\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Variáveis categóricas}
+As únicas variáveis categóricas são a classe (6 níveis) e o lote (10 níveis);
+suas distribuições estão na Tabela~\ref{tab:classes_lote} e na
+Figura~\ref{fig:classes_lote}. \pendente{Os arquivos no formato libsvm
+contêm apenas o código da classe; confirmar se a concentração do gás é
+descartada ou se não existe nesta versão da base.}
+
+%% ===========================================================================
+\section{Avaliação de Desempenho}
+\label{sec:metricas}
+%% ===========================================================================
+
+\pendente{Justificar a escolha das medidas com base na literatura de
+classificação sob drift e desbalanceamento
+\cite{sokolova2009,gama2014survey}. Em especial: por que \ACC{} sozinha é
+enganosa quando as classes são desbalanceadas e algumas estão ausentes.}
+
+Seja $M$ a matriz de confusão de um lote de teste, com $n$ amostras, e
+$\mathcal{C}_t$ o conjunto de classes \emph{presentes} nesse lote. Para cada
+classe $c$, $VP_c$, $FP_c$ e $FN_c$ são os verdadeiros positivos, falsos
+positivos e falsos negativos. As siglas da Tabela~\ref{tab:siglas} são usadas
+em todo o relatório.
+
+\begin{table}[t]
+  \caption{Siglas adotadas no relatório.}
+  \label{tab:siglas}
+  \small
+  \begin{tabular}{ll}
+    \toprule
+    Sigla & Significado\\
+    \midrule
+    \ACC     & Acurácia\\
+    \Pmacro  & Precisão macro\\
+    \Rmacro  & Revocação (recall) macro = acurácia balanceada\\
+    \Fmacro  & F1-Score macro\\
+    $\kappa$ & Kappa de Cohen\\
+    \LB, \JE, \JD & Linha de Base, Janela Expandida, Janela Deslizante\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Acurácia}
+\begin{equation}
+  \ACC = \frac{1}{n}\sum_{c} VP_c
+\end{equation}
+\pendente{O que representa e como interpretar.}
+
+\subsection{Precisão, revocação e F1 macro}
+\begin{equation}
+  P_c = \frac{VP_c}{VP_c+FP_c}, \qquad
+  R_c = \frac{VP_c}{VP_c+FN_c}, \qquad
+  F1_c = \frac{2\,VP_c}{2\,VP_c+FP_c+FN_c}
+\end{equation}
+\begin{equation}
+  \Pmacro = \frac{1}{|\mathcal{C}_t|}\sum_{c\in\mathcal{C}_t} P_c, \qquad
+  \Rmacro = \frac{1}{|\mathcal{C}_t|}\sum_{c\in\mathcal{C}_t} R_c, \qquad
+  \Fmacro = \frac{1}{|\mathcal{C}_t|}\sum_{c\in\mathcal{C}_t} F1_c
+\end{equation}
+As médias consideram apenas as classes presentes no lote de teste; uma classe
+presente que nunca é predita recebe $P_c = 0$.
+\pendente{Interpretação e justificativa (peso igual para todas as classes).}
+
+\subsection{Kappa de Cohen}
+\begin{equation}
+  \kappa = \frac{p_o - p_e}{1 - p_e}, \qquad
+  p_o = \ACC, \qquad
+  p_e = \frac{1}{n^2}\sum_{c} n_{c\cdot}\, n_{\cdot c}
+\end{equation}
+em que $n_{c\cdot}$ e $n_{\cdot c}$ são os totais da linha (predito) e da
+coluna (real) da classe $c$ \cite{cohen1960}.
+\pendente{Interpretação: $\kappa=0$ equivale ao acaso; valores negativos
+aparecem na \LB{} (ex.: Lote 6).}
+
+%% ===========================================================================
+\section{Referencial Bibliográfico}
+\label{sec:referencial}
+%% ===========================================================================
+
+%% Para cada artigo: extração de características, preparação dos dados,
+%% classificadores, protocolo treino/teste, métricas e resultados.
+%% Escrever SOMENTE depois de ler o artigo. Não copiar números de memória.
+
+\subsection{Vergara et al. (2012)}
+\pendente{Artigo original \cite{vergara2012}: características, ensemble de
+SVMs ponderados, protocolos de avaliação por lote e resultados.}
+
+\subsection{Rodriguez-Lujan et al. (2014)}
+\pendente{\cite{rodriguezlujan2014}.}
+
+\subsection{Liu et al. (2014)}
+\pendente{\cite{liu2014}: adaptação de domínio semissupervisionada.}
+
+\subsection{Zhang e Zhang (2015)}
+\pendente{\cite{zhang2015delm}: DAELM.}
+
+\subsection{Zhang et al. (2017)}
+\pendente{\cite{zhang2017drca}: projeção em subespaço com redução de drift.}
+
+\subsection{Dennler et al. (2022)}
+\pendente{\cite{dennler2022}: análise crítica da base e de seu uso como
+benchmark.}
+
+\subsection{Comparação crítica}
+\pendente{Semelhanças e diferenças entre os trabalhos (protocolo, uso de
+amostras do domínio alvo, métricas).}
+
+\begin{table*}[t]
+  \caption{Resumo dos trabalhos relacionados (siglas da
+    Seção~\ref{sec:metricas}).}
+  \label{tab:literatura}
+  \small
+  \begin{tabular}{p{0.2\linewidth}cp{0.33\linewidth}p{0.3\linewidth}}
+    \toprule
+    Autores & Ano & Principais resultados obtidos & Método de Avaliação\\
+    \midrule
+    Vergara et al. \cite{vergara2012}          & 2012 & \pendente{\ACC: \ldots} & \pendente{divisão treino/teste exata}\\
+    Rodriguez-Lujan et al. \cite{rodriguezlujan2014} & 2014 & \pendente{} & \pendente{}\\
+    Liu et al. \cite{liu2014}                  & 2014 & \pendente{} & \pendente{}\\
+    Zhang e Zhang \cite{zhang2015delm}         & 2015 & \pendente{} & \pendente{}\\
+    Zhang et al. \cite{zhang2017drca}          & 2017 & \pendente{} & \pendente{}\\
+    Dennler et al. \cite{dennler2022}          & 2022 & \pendente{} & \pendente{}\\
+    \midrule
+    Este trabalho (SVM RBF) & 2026 &
+      \ACC: 0,818 \textbar{} \Fmacro: 0,799 (\JE); \ACC: 0,654 \textbar{} \Fmacro: 0,623 (\JD); \ACC: 0,307 \textbar{} \Fmacro: 0,243 (\LB) &
+      Forward chaining: treino nos lotes $1..k$ (\JE) ou $k$ (\JD), teste no lote $k+1$; \LB: treino no Lote 1, teste nos Lotes 2--10\\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+%% ===========================================================================
+\section{Preparação dos Dados}
+\label{sec:preparacao}
+%% ===========================================================================
+
+\subsection{Leitura e verificação}
+\pendente{Leitura do formato libsvm (\texttt{classe índice:valor}), montagem de
+um data frame com \texttt{LOTE}, \texttt{CLASS} e 128 atributos; nenhum valor
+ausente encontrado (13.910 $\times$ 130).}
+
+\subsection{Padronização sem vazamento de dados}
+Em cada iteração, a média $\hat\mu_j$ e o desvio padrão $\hat\sigma_j$ de cada
+atributo $j$ são estimados \emph{somente} com o conjunto de treino
+$\mathcal{D}_{tr}$ e aplicados ao treino e ao teste:
+\begin{equation}
+  z_{ij} = \frac{x_{ij} - \hat\mu_j^{(tr)}}{\hat\sigma_j^{(tr)}}
+\end{equation}
+Atributos com $\hat\sigma_j^{(tr)} = 0$ são removidos dos dois conjuntos (no
+Lote 1 nenhum atributo é constante).
+\pendente{Motivo (escalas de \texttt{DR} na ordem de $10^4$ versus
+\texttt{DRnorm} na ordem de unidades; SVM RBF depende de distâncias) e
+resultado prático: no treino as médias ficam em 0, no teste não (evidência do
+drift).}
+
+\subsection{Desbalanceamento de classes}
+\pendente{A função \texttt{pesosClasses} (pesos inversamente proporcionais à
+frequência no treino) está definida no código, mas NÃO é passada ao
+\texttt{train()} -- os modelos atuais foram treinados sem pesos. Decidir: (a)
+aplicar os pesos e reexecutar, ou (b) descrever que o desbalanceamento foi
+tratado apenas pela escolha das métricas macro.}
+
+\subsection{Classes ausentes no treino}
+\pendente{Tolueno ausente nos Lotes 3, 4 e 5: na \JD{} os modelos treinados
+nesses lotes não conhecem a classe (\texttt{droplevels}), o que é penalizado
+no teste dos Lotes 4--6.}
+
+\subsection{Comparação com a literatura}
+\pendente{Relacionar com a preparação dos artigos da Seção~\ref{sec:referencial}.}
+
+%% ===========================================================================
+\section{Análise dos Dados}
+\label{sec:analise}
+%% ===========================================================================
+
+\subsection{Estatísticas descritivas}
+\pendente{Tabela com média, mediana, desvio padrão, mínimo e máximo de
+atributos representativos (ex.: \texttt{S1\_DR}, \texttt{S1\_DRnorm},
+\texttt{S1\_EMAi0.1}) nos Lotes 1, 5 e 10. ESTA ANÁLISE AINDA NÃO EXISTE NO
+CÓDIGO -- incluir no \texttt{projeto\_final.R}.}
+
+\subsection{Distribuição, outliers e correlação}
+\pendente{Boxplots por lote, identificação de outliers e matriz de correlação
+entre atributos. Também não existem no código atual.}
+
+\subsection{Deslocamento das distribuições (PCA)}
+O PCA foi ajustado apenas com o Lote 1 padronizado e os demais lotes foram
+projetados nesse espaço. As duas primeiras componentes explicam 57,8\% e 23,7\%
+da variância do Lote 1. A Tabela~\ref{tab:deslocamento} resume a distância
+euclidiana entre o centro de cada lote e o centro do Lote 1 no plano
+PC1--PC2.
+
+\begin{table}[t]
+  \caption{Distância do centróide (PC1, PC2) de cada lote ao centróide do Lote 1.}
+  \label{tab:deslocamento}
+  \small
+  \begin{tabular}{ccccccccccc}
+    \toprule
+    Lote & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 & 9 & 10\\
+    \midrule
+    Distância & 0,00 & 7,94 & 10,28 & 18,85 & 14,14 & 4,95 & 5,34 & 4,34 & 4,93 & 3,36\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \figura[0.8\linewidth]{pca_lotes.pdf}
+  \caption{Projeção PCA ajustada no Lote 1, com os Lotes 1, 2, 5 e 10.}
+  \label{fig:pca_lotes}
+  \Description{Diagrama de dispersão PC1 versus PC2 em que os pontos dos lotes
+    2, 5 e 10 ocupam regiões diferentes das do lote 1.}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \figura{pca_classes_por_lote.pdf}
+  \caption{Projeção PCA (ajustada no Lote 1) separada por lote e colorida por classe.}
+  \label{fig:pca_classes}
+  \Description{Dez painéis, um por lote, mostrando como os aglomerados de cada
+    gás mudam de posição e se sobrepõem ao longo do tempo.}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \figura[0.8\linewidth]{densidade_pc1.pdf}
+  \caption{Densidade da primeira componente principal em cada lote.}
+  \label{fig:densidade_pc1}
+  \Description{Curvas de densidade de PC1, uma por lote, deslocadas entre si.}
+\end{figure}
+
+\pendente{Interpretação crítica: o deslocamento não é monotônico (máximo no
+Lote 4, menor no Lote 10); relação classe--atributos e perda de poder
+discriminante ao longo do tempo (Figura~\ref{fig:pca_classes}).}
+
+%% ===========================================================================
+\section{Classificação}
+\label{sec:classificacao}
+%% ===========================================================================
+
+Foram usados dois classificadores de famílias distintas, implementados com o
+pacote \texttt{caret} \cite{kuhn2008caret} no R \cite{rcore2025}
+(Tabela~\ref{tab:taxonomia}).
+
+\subsection{Análise Discriminante Linear (LDA)}
+Cada classe $k$ é modelada como $\mathbf{x}\mid y{=}k \sim
+\mathcal{N}(\boldsymbol\mu_k, \boldsymbol\Sigma)$ com covariância comum, e a
+amostra é atribuída à classe de maior função discriminante
+\cite{fisher1936,hastie2009}:
+\begin{equation}
+  \hat y = \arg\max_k \; \delta_k(\mathbf{x}), \qquad
+  \delta_k(\mathbf{x}) = \mathbf{x}^\top\boldsymbol\Sigma^{-1}\boldsymbol\mu_k
+  - \tfrac12\boldsymbol\mu_k^\top\boldsymbol\Sigma^{-1}\boldsymbol\mu_k
+  + \log\pi_k
+\end{equation}
+Parâmetros estimados: $\pi_k$, $\boldsymbol\mu_k$ e $\boldsymbol\Sigma$. Com
+$p=128$ e $K=6$: $K\,p + p(p+1)/2 + (K-1) = 9029$ parâmetros. Sem
+hiperparâmetros.
+\pendente{Pressupostos (normalidade, homocedasticidade) e o que acontece quando
+são violados.}
+
+\subsection{SVM com kernel RBF}
+\begin{equation}
+  f(\mathbf{x}) = \operatorname{sign}\Big(\sum_{i\in SV} \alpha_i y_i
+  K(\mathbf{x}_i,\mathbf{x}) + b\Big), \qquad
+  K(\mathbf{x},\mathbf{x}') = \exp\!\big(-\sigma\lVert\mathbf{x}-\mathbf{x}'\rVert^2\big)
+\end{equation}
+\cite{cortes1995,karatzoglou2004kernlab}. Parâmetros estimados: $\alpha_i$ e
+$b$ (número cresce com os vetores de suporte). Hiperparâmetros: $C$ (grade
+$2^{-2},\ldots,2^{5}$ com \texttt{tuneLength = 8}) e $\sigma$ (estimado por
+\texttt{sigest} no \texttt{kernlab}), escolhidos por validação cruzada
+5-\emph{fold} interna ao treino. Multiclasse: um-contra-um.
+\pendente{Princípio de máxima margem, papel de $C$ e $\sigma$; CONFERIR na
+documentação do caret/kernlab a grade e o critério de escolha de $\sigma$.}
+
+\begin{table}[t]
+  \caption{Taxonomia dos classificadores.}
+  \label{tab:taxonomia}
+  \small
+  \begin{tabular}{lll}
+    \toprule
+    Critério & LDA & SVM RBF\\
+    \midrule
+    Fronteira       & Linear        & Não linear\\
+    Abordagem       & Generativa    & Discriminativa\\
+    Saída           & Probabilística & Não probabilística\\
+    Parametrização  & Paramétrico   & Não paramétrico\\
+    Hiperparâmetros & Nenhum        & $C$ e $\sigma$ (validação cruzada interna)\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\pendente{Comparação: representação dos dados, número de parâmetros,
+premissas de distribuição e flexibilidade.}
+
+%% ===========================================================================
+\section{Configuração Experimental}
+\label{sec:experimento}
+%% ===========================================================================
+
+\pendente{Fundamentar a validação por origem móvel (forward chaining) e por que
+a validação cruzada aleatória é inadequada para dados temporais
+\cite{tashman2000,bergmeir2012}.}
+
+Sejam $B_1,\ldots,B_{10}$ os lotes. As três abordagens usam os mesmos
+classificadores e a mesma configuração; muda apenas o conjunto de treino:
+\begin{itemize}
+  \item \textbf{Linha de Base (\LB)}: um único modelo treinado em $B_1$ e
+    testado, sem retreinamento, em $B_2,\ldots,B_{10}$;
+  \item \textbf{Janela Expandida (\JE)}: na iteração $k=1,\ldots,9$, treino
+    em $\bigcup_{j=1}^{k} B_j$ e teste em $B_{k+1}$;
+  \item \textbf{Janela Deslizante (\JD)}: na iteração $k$, treino apenas em
+    $B_k$ e teste em $B_{k+1}$.
+\end{itemize}
+Na iteração $k=1$ as três abordagens coincidem (treino em $B_1$, teste em
+$B_2$), o que serve de verificação do código.
+
+\begin{table*}[t]
+  \caption{Janela Expandida: amostras de treino por classe e tamanho do teste em
+    cada iteração.}
+  \label{tab:fc_exp}
+  \small
+  \begin{tabular}{cccrrrrrrcc}
+    \toprule
+    It. & Lotes treino & $n_{tr}$ & Etanol & Etileno & Amônia & Acetald. & Acetona & Tolueno & Lote teste & $n_{te}$\\
+    \midrule
+1 & 1 & 445 & 90 & 98 & 83 & 30 & 70 & 74 & 2 & 1244 \\
+2 & 1--2 & 1689 & 254 & 432 & 183 & 139 & 602 & 79 & 3 & 1586 \\
+3 & 1--3 & 3275 & 619 & 922 & 399 & 379 & 877 & 79 & 4 & 161 \\
+4 & 1--4 & 3436 & 683 & 965 & 411 & 409 & 889 & 79 & 5 & 197 \\
+5 & 1--5 & 3633 & 711 & 1005 & 431 & 455 & 952 & 79 & 6 & 2300 \\
+6 & 1--6 & 5933 & 1225 & 1579 & 541 & 484 & 1558 & 546 & 7 & 3613 \\
+7 & 1--7 & 9546 & 1874 & 2241 & 901 & 1228 & 2188 & 1114 & 8 & 294 \\
+8 & 1--8 & 9840 & 1904 & 2271 & 941 & 1261 & 2331 & 1132 & 9 & 470 \\
+9 & 1--9 & 10310 & 1965 & 2326 & 1041 & 1336 & 2409 & 1233 & 10 & 3600 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+  \caption{Janela Deslizante: amostras de treino por classe e tamanho do teste em
+    cada iteração. A distribuição de classes de cada lote de teste está na
+    Tabela~\ref{tab:classes_lote}.}
+  \label{tab:fc_desl}
+  \small
+  \begin{tabular}{cccrrrrrrcc}
+    \toprule
+    It. & Lote treino & $n_{tr}$ & Etanol & Etileno & Amônia & Acetald. & Acetona & Tolueno & Lote teste & $n_{te}$\\
+    \midrule
+1 & 1 & 445 & 90 & 98 & 83 & 30 & 70 & 74 & 2 & 1244 \\
+2 & 2 & 1244 & 164 & 334 & 100 & 109 & 532 & 5 & 3 & 1586 \\
+3 & 3 & 1586 & 365 & 490 & 216 & 240 & 275 & 0 & 4 & 161 \\
+4 & 4 & 161 & 64 & 43 & 12 & 30 & 12 & 0 & 5 & 197 \\
+5 & 5 & 197 & 28 & 40 & 20 & 46 & 63 & 0 & 6 & 2300 \\
+6 & 6 & 2300 & 514 & 574 & 110 & 29 & 606 & 467 & 7 & 3613 \\
+7 & 7 & 3613 & 649 & 662 & 360 & 744 & 630 & 568 & 8 & 294 \\
+8 & 8 & 294 & 30 & 30 & 40 & 33 & 143 & 18 & 9 & 470 \\
+9 & 9 & 470 & 61 & 55 & 100 & 75 & 78 & 101 & 10 & 3600 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\subsection{Isolamento dos dados de teste}
+Em todas as iterações: (i) a padronização e a remoção de atributos constantes
+são estimadas apenas com o treino; (ii) a validação cruzada que escolhe $C$ e
+$\sigma$ usa apenas o treino; (iii) o lote de teste é sempre posterior a todos
+os lotes de treino; (iv) a semente é fixada (\texttt{set.seed(1)}) antes de
+cada treinamento. A Tabela~\ref{tab:hiper} mostra os hiperparâmetros escolhidos.
+
+\begin{table}[t]
+  \caption{Hiperparâmetros do SVM RBF e acurácia da validação cruzada interna
+    (CV) por iteração.}
+  \label{tab:hiper}
+  \small
+  \begin{tabular}{crrrrrr}
+    \toprule
+    & \multicolumn{3}{c}{\JE} & \multicolumn{3}{c}{\JD}\\
+    Lote teste & $\sigma$ & $C$ & CV & $\sigma$ & $C$ & CV\\
+    \midrule
+2 & 0.0273 & 8 & 0.966 & 0.0273 & 8 & 0.966 \\
+3 & 0.0223 & 8 & 0.989 & 0.0207 & 4 & 0.993 \\
+4 & 0.0178 & 32 & 0.993 & 0.0207 & 32 & 0.996 \\
+5 & 0.0167 & 32 & 0.993 & 0.0137 & 0.25 & 0.994 \\
+6 & 0.0186 & 16 & 0.992 & 0.0314 & 0.5 & 0.985 \\
+7 & 0.0209 & 32 & 0.994 & 0.0208 & 1 & 0.994 \\
+8 & 0.0222 & 32 & 0.995 & 0.0185 & 2 & 0.999 \\
+9 & 0.0236 & 32 & 0.994 & 0.0285 & 8 & 0.990 \\
+10 & 0.0252 & 32 & 0.994 & 0.0417 & 1 & 0.989 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\pendente{Observar que a acurácia de CV interna ($\geq 0{,}966$) é muito maior
+que a do lote seguinte: a validação dentro do treino não enxerga o drift.}
+
+%% ===========================================================================
+\section{Resultados}
+\label{sec:resultados}
+%% ===========================================================================
+
+\subsection{Evolução temporal das métricas}
+
+\begin{figure}[t]
+  \centering
+  \figura{acuracia_por_lote.pdf}
+  \caption{\ACC{} por lote de teste para as três abordagens.}
+  \label{fig:acc}
+  \Description{Gráfico de linhas com a acurácia nos lotes 2 a 10, um painel por
+    classificador e uma linha por abordagem.}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \figura{f1macro_por_lote.pdf}
+  \caption{\Fmacro{} por lote de teste para as três abordagens.}
+  \label{fig:f1}
+  \Description{Gráfico de linhas com o F1 macro nos lotes 2 a 10; a Linha de
+    Base fica abaixo de 0,4 a partir do lote 3 e a Janela Deslizante com SVM
+    cai para 0,05 no lote 10.}
+\end{figure}
+
+\begin{table}[t]
+  \caption{\ACC{} por lote de teste.}
+  \label{tab:acc}
+  \small
+  \begin{tabular}{crrrrrr}
+    \toprule
+    & \multicolumn{2}{c}{\LB} & \multicolumn{2}{c}{\JE} & \multicolumn{2}{c}{\JD}\\
+    Lote & LDA & SVM & LDA & SVM & LDA & SVM\\
+    \midrule
+2 & 0.398 & 0.795 & 0.398 & 0.795 & 0.398 & 0.795 \\
+3 & 0.178 & 0.311 & 0.786 & 0.927 & 0.743 & 0.938 \\
+4 & 0.099 & 0.236 & 0.783 & 0.733 & 0.602 & 0.696 \\
+5 & 0.173 & 0.350 & 0.990 & 0.939 & 0.985 & 0.822 \\
+6 & 0.078 & 0.121 & 0.733 & 0.737 & 0.473 & 0.540 \\
+7 & 0.218 & 0.195 & 0.914 & 0.873 & 0.892 & 0.722 \\
+8 & 0.248 & 0.112 & 0.929 & 0.918 & 0.837 & 0.888 \\
+9 & 0.330 & 0.240 & 0.862 & 0.777 & 0.640 & 0.326 \\
+10 & 0.325 & 0.404 & 0.611 & 0.663 & 0.490 & 0.158 \\
+\midrule
+Média & 0.227 & 0.307 & 0.778 & 0.818 & 0.673 & 0.654 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[t]
+  \caption{\Fmacro{} por lote de teste.}
+  \label{tab:f1}
+  \small
+  \begin{tabular}{crrrrrr}
+    \toprule
+    & \multicolumn{2}{c}{\LB} & \multicolumn{2}{c}{\JE} & \multicolumn{2}{c}{\JD}\\
+    Lote & LDA & SVM & LDA & SVM & LDA & SVM\\
+    \midrule
+2 & 0.353 & 0.668 & 0.353 & 0.668 & 0.353 & 0.668 \\
+3 & 0.237 & 0.250 & 0.795 & 0.924 & 0.762 & 0.936 \\
+4 & 0.083 & 0.227 & 0.834 & 0.824 & 0.648 & 0.741 \\
+5 & 0.141 & 0.187 & 0.990 & 0.944 & 0.983 & 0.821 \\
+6 & 0.076 & 0.084 & 0.645 & 0.633 & 0.370 & 0.567 \\
+7 & 0.202 & 0.172 & 0.915 & 0.872 & 0.880 & 0.695 \\
+8 & 0.288 & 0.099 & 0.905 & 0.913 & 0.697 & 0.855 \\
+9 & 0.260 & 0.140 & 0.874 & 0.754 & 0.666 & 0.284 \\
+10 & 0.309 & 0.362 & 0.621 & 0.656 & 0.440 & 0.046 \\
+\midrule
+Média & 0.217 & 0.243 & 0.770 & 0.799 & 0.644 & 0.623 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table*}[t]
+  \caption{Resumo nos Lotes 2--10: média, desvio padrão (DP) e pior valor de
+    \ACC{} e \Fmacro, $\kappa$ médio e tempo médio de treino (s).}
+  \label{tab:resumo}
+  \small
+  \begin{tabular}{llrrrrrrrr}
+    \toprule
+    Abordagem & Classif. & \ACC{} & DP & Mín. & \Fmacro{} & DP & Mín. & $\kappa$ & Tempo\\
+    \midrule
+Linha de Base & LDA & 0.227 & 0.108 & 0.078 & 0.217 & 0.099 & 0.076 & 0.104 & 0.1 \\
+Linha de Base & SVM RBF & 0.307 & 0.207 & 0.112 & 0.243 & 0.180 & 0.084 & 0.161 & 4.1 \\
+Janela Expandida & LDA & 0.778 & 0.183 & 0.398 & 0.770 & 0.198 & 0.353 & 0.728 & 0.4 \\
+Janela Expandida & SVM RBF & 0.818 & 0.100 & 0.663 & 0.799 & 0.124 & 0.633 & 0.768 & 72.5 \\
+Janela Deslizante & LDA & 0.673 & 0.204 & 0.398 & 0.644 & 0.221 & 0.353 & 0.600 & 0.1 \\
+Janela Deslizante & SVM RBF & 0.654 & 0.264 & 0.158 & 0.623 & 0.288 & 0.046 & 0.567 & 7.1 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\pendente{Análise das curvas: queda imediata da \LB{} a partir do Lote 3;
+\JE{} com melhor média e menor variabilidade; \JD{} instável (colapso do SVM
+nos Lotes 9 e 10, \Fmacro{} 0,284 e 0,046). Trocar ponto decimal por vírgula
+nas tabelas, se o professor exigir.}
+
+\subsection{Matrizes de confusão}
+
+\begin{figure}[t]
+  \centering
+  \figura{matrizes_confusao_svm.pdf}
+  \caption{Matrizes de confusão do SVM RBF: \LB{} testada nos Lotes 2 e 10, e
+    \JE{} e \JD{} testadas no Lote 10. Cor = proporção da classe real.}
+  \label{fig:confusao}
+  \Description{Quatro mapas de calor 6 por 6. Na Linha de Base no lote 10 a
+    maioria das amostras de Acetaldeído e Tolueno é classificada como Etanol;
+    na Janela Deslizante no lote 10 quase todas as amostras são classificadas
+    como Acetaldeído.}
+\end{figure}
+
+\begin{table}[t]
+  \caption{$F1_c$ médio por classe (média nos lotes em que a classe aparece).}
+  \label{tab:f1_classe}
+  \small
+  \begin{tabular}{llrrrrrr}
+    \toprule
+    Abord. & Classif. & Etanol & Etileno & Amônia & Acetald. & Acetona & Tolueno\\
+    \midrule
+\LB & LDA & 0.027 & 0.287 & 0.621 & 0.161 & 0.066 & 0.129 \\
+\LB & SVM RBF & 0.113 & 0.341 & 0.476 & 0.000 & 0.374 & 0.124 \\
+\JE & LDA & 0.744 & 0.872 & 0.872 & 0.634 & 0.836 & 0.556 \\
+\JE & SVM RBF & 0.787 & 0.916 & 0.926 & 0.611 & 0.880 & 0.558 \\
+\JD & LDA & 0.636 & 0.710 & 0.734 & 0.596 & 0.636 & 0.433 \\
+\JD & SVM RBF & 0.556 & 0.729 & 0.765 & 0.547 & 0.619 & 0.373 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\pendente{Quais gases mais degradaram: Acetaldeído e Tolueno (menor $F1_c$ em todas as abordagens); na \LB{} no Lote 10, 550 de 600 amostras
+de Acetaldeído e 551 de 600 de Tolueno foram preditas como Etanol; Amônia e
+Etileno são os mais estáveis.}
+
+\subsection{Comparação entre classificadores}
+\pendente{SVM RBF (não paramétrico) $\times$ LDA (paramétrico): o SVM vence em
+\JE{} (média), mas o LDA vence em mais lotes na \JE{} (5 de 9) e é mais estável
+na \JD; custo de treino 72,5 s $\times$ 0,4 s na \JE.}
+
+\subsection{Comparação com a literatura}
+\pendente{Comparar com os números da Tabela~\ref{tab:literatura}, atentando para
+diferenças de protocolo.}
+
+\subsection{Discussão}
+\pendente{Causa dos resultados: como o desgaste físico dos sensores desloca as
+respostas (Seção~\ref{sec:analise}) e reduz a separabilidade; por que a \JE{}
+contém melhor o drift (mais dados, cobertura de classes) e por que a \JD{}
+sofre com lotes pequenos (Lotes 4, 5, 8: 161--294 amostras) e com classes
+ausentes (Tolueno nos Lotes 3--5).}
+
+%% ===========================================================================
+\section{Conclusão}
+\label{sec:conclusao}
+%% ===========================================================================
+
+\pendente{Evidências de concept drift; efetividade da \JE{} $\times$ \JD;
+comportamento relativo dos algoritmos e comparação com a literatura.}
+
+\pendente{Limitações: lote 10 coletado após longo intervalo; pesos de classe
+não aplicados; sem análise de significância estatística. Trabalhos futuros:
+ensembles dinâmicos, adaptação de domínio, gatilhos automáticos de detecção de
+drift \cite{gama2014survey,lu2019drift}.}
+
+%% ===========================================================================
+\section*{Declaração de Uso de Inteligência Artificial}
+%% ===========================================================================
+%% Escolher a opção que corresponde ao que de fato ocorreu e ajustar o texto.
+%% Observação: este esqueleto (estrutura, tabelas e script de figuras) foi
+%% gerado com auxílio de IA; a declaração deve refletir isso com honestidade.
+
+Declaramos que ferramentas de Inteligência Artificial não foram utilizadas para
+redigir explicações, fundamentação teórica ou análises de resultados neste
+trabalho, sendo todo o conteúdo baseado exclusivamente nas referências
+bibliográficas citadas. O uso de IA \pendente{não ocorreu / restringiu-se ao
+auxílio na depuração de código R}, e todo o texto final foi revisado e validado
+pelos autores.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{referencias}
+
+\end{document}
+\endinput
