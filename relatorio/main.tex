@@ -57,33 +57,37 @@
   Concept Drift em Arranjos de Sensores de Gás}
 
 %% Um \author por integrante (nome completo, sem abreviar)
-\author{\pendente{Nome Completo do Integrante 1}}
-\email{\pendente{email1}}
+%% Um \author por integrante, com a afiliação compartilhada no final
+\author{Cristian Rafael Metz}
+\author{Mauricio Bono Nunes}
+\author{Pedro Henrique Bianchi Thomé}
 \affiliation{%
-  \institution{\pendente{Universidade}}
-  \city{\pendente{Cidade}}
-  \state{\pendente{Estado}}
+  \institution{Universidade de Caxias Do Sul}
+  \city{Caxias do Sul}
+  \state{Rio Grande do Sul}
   \country{Brasil}}
 
-\author{\pendente{Nome Completo do Integrante 2}}
-\email{\pendente{email2}}
-\affiliation{%
-  \institution{\pendente{Universidade}}
-  \city{\pendente{Cidade}}
-  \state{\pendente{Estado}}
-  \country{Brasil}}
-
-\renewcommand{\shortauthors}{\pendente{Sobrenome} et al.}
+\renewcommand{\shortauthors}{Metz et al.}
 
 \begin{abstract}
-  \pendente{Resumo (150--250 palavras): problema (drift dos sensores), base
-  (13.910 amostras, 10 lotes, 6 gases), método (LDA e SVM RBF; Linha de Base,
-  Janela Expandida e Janela Deslizante por forward chaining) e principais
-  números: \LB{} com \Fmacro{} médio de 0,217 (LDA) e 0,243 (SVM RBF);
-  \JE{} com 0,770 e 0,799; \JD{} com 0,644 e 0,623.}
+  Narizes eletrônicos baseados em sensores de óxido metálico estão sujeitos a
+\emph{sensor drift}, alteração gradual das respostas que compromete modelos de
+classificação ao longo do tempo. Este trabalho avalia estratégias de
+retreinamento para mitigar esse efeito no \emph{Gas Sensor Array Drift
+Dataset}, composto por 13.910 amostras de seis gases, distribuídas em 10 lotes
+cronológicos coletados durante 36 meses. Foram comparados dois classificadores,
+a Análise Discriminante Linear (LDA) e a Máquina de Vetores de Suporte com
+kernel RBF (SVM RBF), em três abordagens avaliadas sem uso de dados futuros no
+treinamento: Linha de Base, com treino apenas no primeiro lote; Janela
+Expandida, com acúmulo dos lotes anteriores; e Janela Deslizante, com treino
+somente no lote imediatamente anterior. A Linha de Base apresentou F1 macro
+médio de 0,217 com LDA e 0,243 com SVM RBF. A Janela Expandida alcançou 0,770 e
+0,799, respectivamente, enquanto a Janela Deslizante obteve 0,644 e 0,623. Os
+resultados indicam que o retreinamento reduz substancialmente a degradação
+observada e que, nesta base, preservar o histórico de amostras foi mais eficaz
+do que utilizar apenas o lote mais recente.
 \end{abstract}
 
-%% Gerar em https://dl.acm.org/ccs/ccs.cfm e colar aqui
 \begin{CCSXML}
 <ccs2012>
  <concept>
@@ -94,7 +98,6 @@
 </ccs2012>
 \end{CCSXML}
 \ccsdesc[500]{Computing methodologies~Supervised learning by classification}
-%% CONFERIR o código CCS no gerador oficial antes de entregar
 
 \keywords{concept drift, sensores de gás, nariz eletrônico, forward chaining,
   LDA, SVM}
@@ -106,33 +109,41 @@
 \label{sec:intro}
 %% ===========================================================================
 
-\pendente{Motivação: sistemas de detecção automática de gases (narizes
-eletrônicos) e o impacto prático do envelhecimento/envenenamento dos sensores
-de óxido metálico sobre o classificador
-\cite{vergara2012,dennler2022}.}
+Narizes eletrônicos usam matrizes de sensores para identificar gases em tarefas
+como controle de qualidade de alimentos e detecção de vazamentos tóxicos. Os
+sensores de óxido metálico, porém, sofrem alterações com o uso e o ambiente,
+fenômeno conhecido como \emph{sensor drift} \cite{vergara2012}, que pode levar
+um sistema automático a identificar gases incorretamente. Isso viola a
+suposição de que treinamento e teste seguem a mesma distribuição, problema
+estudado como \emph{concept drift} \cite{gama2014survey,lu2019drift}.
 
-\pendente{Contexto: definição de concept drift e por que a hipótese
-i.i.d.\ falha em dados coletados ao longo de 36 meses
-\cite{gama2014survey,lu2019drift}.}
-
-\pendente{Objetivo: propor e avaliar uma solução de aprendizado de máquina para
-classificação contínua sob degradação temporal, comparando um modelo estático
-(Linha de Base) com retreinamento por Janela Expandida e Janela Deslizante.
-Fechar com a organização do texto (Seções~\ref{sec:base}--\ref{sec:conclusao}).}
+Este trabalho avalia uma solução para a classificação contínua de gases sob
+degradação temporal no \emph{Gas Sensor Array Drift Dataset}
+\cite{uci_gas_drift}, com 13.910 medições de seis gases coletadas ao longo de
+36 meses em 10 lotes. Comparam-se a Análise Discriminante Linear e a Máquina de
+Vetores de Suporte com kernel RBF em três abordagens: Linha de Base, Janela
+Expandida e Janela Deslizante. Ressalta-se que a base possui limitações de
+coleta que exigem cautela na interpretação dos resultados \cite{dennler2022}.
 
 %% ===========================================================================
 \section{Base de Dados}
 \label{sec:base}
 %% ===========================================================================
 
-\pendente{Origem: \emph{Gas Sensor Array Drift Dataset}, UCI Machine Learning
-Repository \cite{uci_gas_drift}, descrita por \citet{vergara2012}. Período de
-coleta, arranjo de 16 sensores (4 modelos comerciais $\times$ 4 unidades) e os
-meses que compõem cada lote -- CONFERIR na página da UCI.}
+Utiliza-se o \emph{Gas Sensor Array Drift Dataset}, disponível no UCI Machine
+Learning Repository \cite{uci_gas_drift} e associado ao trabalho de
+\citet{vergara2012}. As medições foram coletadas ao longo de 36 meses na
+Universidade da Califórnia em San Diego, com um arranjo de 16 sensores de óxido
+metálico (quatro unidades de cada um dos modelos Figaro TGS2600, TGS2602,
+TGS2610 e TGS2620).
 
-A base contém 13.910 amostras distribuídas em 10 lotes cronológicos e 6 classes
-(gases), sem valores ausentes. A Tabela~\ref{tab:classes_lote} e a
-Figura~\ref{fig:classes_lote} mostram a distribuição das classes por lote.
+A base contém 13.910 amostras de seis gases, sem valores ausentes, organizadas
+em 10 lotes cronológicos. No total, há 3.009 amostras de Acetona, 2.926 de
+Etileno, 2.565 de Etanol, 1.936 de Acetaldeído, 1.833 de Tolueno e 1.641 de
+Amônia. A Tabela~\ref{tab:classes_lote} e a Figura~\ref{fig:classes_lote}
+mostram que os lotes variam de 161 a 3.613 amostras e que a razão entre a maior
+e a menor classe presente vai de 1,0 (Lote 10) a 106,4 (Lote 2). O Tolueno está
+ausente nos Lotes 3, 4 e 5.
 
 \begin{table}[t]
   \caption{Número de amostras por classe em cada lote.}
@@ -167,10 +178,6 @@ Figura~\ref{fig:classes_lote} mostram a distribuição das classes por lote.
     um dos seis gases nos lotes 1 a 10; o Tolueno não aparece nos lotes 3, 4 e
     5 e o lote 10 é perfeitamente balanceado com 600 amostras por classe.}
 \end{figure}
-
-\pendente{Comentar o desbalanceamento: razão maior/menor classe por lote vai de
-1,00 (Lote 10) a 106,4 (Lote 2, apenas 5 amostras de Tolueno); Tolueno ausente
-nos Lotes 3, 4 e 5; tamanhos de lote muito diferentes (161 a 3613).}
 
 \paragraph{Atributos}
 Cada amostra possui 128 atributos numéricos contínuos: 8 características para
